@@ -1,0 +1,72 @@
+name: Daily Instagram Reels
+
+on:
+  workflow_dispatch:
+  schedule:
+    # 20:17 Baku (UTC+4) = 16:17 UTC. Avoid running at the top of the hour.
+    - cron: "17 16 * * *"
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: daily-reels
+  cancel-in-progress: false
+
+jobs:
+  create-and-publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-dejavu-core
+
+      - name: Install Python packages
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Generate today's Reel
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ secrets.GEMINI_MODEL }}
+          IG_CAPTION_PREFIX: ${{ secrets.IG_CAPTION_PREFIX }}
+        run: python app.py
+
+      - name: Upload generated video artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: instagram-reel-${{ github.run_id }}
+          path: output/
+          retention-days: 7
+
+      - name: Deploy public video to GitHub Pages
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: ./output
+          publish_branch: gh-pages
+          destination_dir: reels
+          keep_files: true
+
+      - name: Publish Reel through Instagram Graph API (skips if secrets are not configured)
+        env:
+          IG_USER_ID: ${{ secrets.IG_USER_ID }}
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+          META_GRAPH_API_VERSION: ${{ secrets.META_GRAPH_API_VERSION }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          IG_CAPTION_PREFIX: ${{ secrets.IG_CAPTION_PREFIX }}
+        run: |
+          python publish_instagram.py
